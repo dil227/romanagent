@@ -1,4 +1,5 @@
-cryptographyfastapi
+cryptography
+fastapi
 
 
 uvicorn[standard]
