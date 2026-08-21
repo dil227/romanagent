@@ -80,7 +80,19 @@ class Task(BaseModel):
     completed: bool = False
     reminder_time: datetime | None = None
 
+DATABASE_URL = URL.create(
+    "mysql+pymysql",
+    username=os.getenv("MYSQL_USER"),
+    password=os.getenv("MYSQL_PASSWORD"),
+    host=os.getenv("MYSQL_HOST"),
+    port=int(os.getenv("MYSQL_PORT", "3306")),
+    database=os.getenv("MYSQL_DATABASE"),
+)
 
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True
+)
 # =========================================================
 # TASK STORAGE
 # =========================================================
@@ -122,7 +134,7 @@ def send_notification(message: str):
 # =========================================================
 
 SAM_INSTRUCTIONS = """
-You are Sam, the manager agent.
+You are Dil, the manager agent.
 
 You manage three subagents:
 
