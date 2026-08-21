@@ -1,4 +1,6 @@
-fastapi
+cryptographyfastapi
+
+
 uvicorn[standard]
 pydantic-ai
 python-dotenv
