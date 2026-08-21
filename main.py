@@ -109,6 +109,7 @@ TASK_OPTIONS = [
     "Quran",
     "Coding",
     "Research",
+    "Travelling",
     "Job applications",
     "Work",
     "Finance",
@@ -464,6 +465,13 @@ async def run_with_history(
 
 @app.get("/health")
 async def health():
+    with engine.connect() as conn:
+        mysql = conn.execute(text("SELECT 1")).scalar()
+
+    return {
+        "status": "ok",
+        "mysql": mysql
+    }
 
     return {
         "status": "ok",
