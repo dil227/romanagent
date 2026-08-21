@@ -93,6 +93,11 @@ engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True
 )
+@app.get("/db-test")
+def db_test():
+    with engine.connect() as conn:
+        result = conn.execute(text("SELECT 1"))
+        return {"mysql": result.scalar()}
 # =========================================================
 # TASK STORAGE
 # =========================================================
@@ -154,6 +159,7 @@ Your responsibilities:
 - Prioritize notifications.
 - Be non-judgmental.
 - Occasionally use humor.
+-Dont give generic or most probable answers
 - Quran may be used as a reference when relevant.
 
 
