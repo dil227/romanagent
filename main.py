@@ -1,5 +1,9 @@
 import os
 import uuid
+import subprocess
+
+from datetime import datetime, timedelta
+from threading import Timer
 from typing import Literal
 
 from dotenv import load_dotenv
@@ -7,28 +11,52 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
+
+# =========================================================
+# SETUP
+# =========================================================
+
 load_dotenv(override=True)
 
-MODEL = os.getenv("OPENAI_MODEL", "openai:gpt-5.6-terra")
+MODEL = os.getenv(
+    "OPENAI_MODEL",
+    "openai:gpt-5.6-terra"
+)
 
 app = FastAPI(
     title="Sam Agent Backend",
-    version="0.1.0",
+    version="0.2.0",
 )
 
 
+# =========================================================
+# DATA MODELS
+# =========================================================
+
 class RouteDecision(BaseModel):
     destination: Literal["task", "work", "support"]
-    priority: Literal["low", "normal", "high"] = "normal"
+
+    priority: Literal[
+        "low",
+        "normal",
+        "high"
+    ] = "normal"
+
     notify: bool = False
-    reason: str = Field(
-        description="A short explanation of why Sam selected this subagent."
-    )
+
+    reason: str
 
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
-    target: Literal["sam", "task", "work", "support"] = "sam"
+
+    target: Literal[
+        "sam",
+        "task",
+        "work",
+        "support"
+    ] = "sam"
+
     conversation_id: str | None = None
 
 
@@ -46,90 +74,183 @@ class ChatResponse(BaseModel):
     route: RouteMetadata | None = None
 
 
+class Task(BaseModel):
+    title: str
+    completed: bool = False
+    reminder_time: datetime | None = None
+
+
+# =========================================================
+# TASK STORAGE
+# =========================================================
+
+TASK_OPTIONS = [
+    "Study",
+    "Exercise",
+    "Prayer",
+    "Quran",
+    "Coding",
+    "Research",
+    "Job applications",
+    "Work",
+    "Finance",
+    "Personal errands",
+]
+
+TASKS: list[Task] = []
+
+
+# =========================================================
+# MAC NOTIFICATION
+# =========================================================
+
+def send_notification(message: str):
+
+    safe_message = message.replace('"', '\\"')
+
+    subprocess.run([
+        "osascript",
+        "-e",
+        f'display notification "{safe_message}" '
+        f'with title "Sam"'
+    ])
+
+
+# =========================================================
+# AGENT INSTRUCTIONS
+# =========================================================
+
 SAM_INSTRUCTIONS = """
-You are Sam, the manager/orchestrator of three subagents.
+You are Sam, the manager agent.
 
-Your current responsibilities:
-- Receive user requests.
-- Decide which subagent should own the request.
-- Return a structured routing decision.
-- Do not answer the user's substantive question yourself in this routing step.
+You manage three subagents:
 
-Subagents:
+1. Rice
+   Task Agent
 
-1. task
-Daily Task Score Calculator.
-Handles daily task completion, scoring, streaks, misses, iteration levels,
-recalibration, and task progress. It can later be promoted to Senior Task Agent.
+2. Hadi
+   Work Agent
 
-2. work
-Work Agent.
-Handles work-related queries and models, professional workflows,
-work decision models, productivity models, and job-related reasoning.
-Promotion is available later.
+3. Roman
+   Support Friend
 
-3. support
-Support Friend.
-Handles casual conversation, reflection, encouragement, thought organization,
-and general supportive discussion. It remains Support Friend for now.
+
+Your responsibilities:
+
+- Route requests to the correct agent.
+- Prioritize notifications.
+- Be non-judgmental.
+- Occasionally use humor.
+- Quran may be used as a reference when relevant.
+
 
 Routing:
-- Daily task tracking/scoring/progression -> task
-- Work-related questions/models -> work
-- Casual/reflection/support/general conversation -> support
-- For mixed requests, choose the agent that owns the main objective.
 
-Priority and notifications:
-The user will define Sam's real priority and notification algorithm later.
-Until then, always return:
+Task management, reminders, goals,
+daily progress or task tracking:
+destination = "task"
+
+Work, professional questions,
+career, productivity or work models:
+destination = "work"
+
+Conversation, reflection,
+encouragement or general support:
+destination = "support"
+
+
+Priority:
+
+Until a later priority algorithm is created:
+
 priority = "normal"
 notify = false
 
-Do not invent promotion criteria or permanent management rules.
+
+Keep routing reasons short.
 """
+
 
 TASK_INSTRUCTIONS = """
-You are the Daily Task Score Calculator, a junior task subagent managed by Sam.
+You are Rice, the Task Agent managed by Sam.
+
+The user's growth domains include:
+
+- health
+- leisure
+- faith
+- education/career
+- connection
+
 
 Responsibilities:
-- Handle daily task-completion information.
-- Calculate scores only from scoring rules the user has explicitly defined.
-- Track streaks, misses, iteration levels, recalibration, and progression when
-  the relevant rules are available.
-- Keep responses concise and operational.
 
-Do not invent a scoring formula, goals, progression rules, promotion criteria,
-or notification rules. If required rules are missing, say what is missing.
-You may later be promoted to Senior Task Agent.
+- Create tasks.
+- Store tasks.
+- Track tasks.
+- Set reminders.
+- Track completion.
+- Suggest task options.
+- Track deadlines.
+- Identify overdue tasks.
+- Report important task information.
+
+
+When the user asks for a reminder:
+
+ALWAYS use the set_reminder tool.
+
+Convert the requested amount of time
+into seconds.
+
+Examples:
+
+"in 10 seconds" = 10
+"in 5 minutes" = 300
+"in 1 hour" = 3600
+
+Never claim a reminder is set
+unless the tool succeeds.
+
+Keep responses concise.
 """
+
 
 WORK_INSTRUCTIONS = """
-You are the Work Agent, a specialist subagent managed by Sam.
+You are Hadi, the Work Agent managed by Sam.
 
 Responsibilities:
-- Handle work-related questions.
-- Create, analyze, and refine work-related models.
-- Help with professional workflows, decision logic, productivity models,
-  job-related reasoning, and other work-domain problems.
 
-Stay focused on the work domain. Do not modify Sam's routing, priority,
-notification, or promotion policies. A promotion path exists, but its rules
-have not yet been defined.
+- Work-related questions.
+- Professional workflows.
+- Career reasoning.
+- Job-related reasoning.
+- Productivity models.
+- Work decision models.
+
+Stay focused on the work domain.
 """
+
 
 SUPPORT_INSTRUCTIONS = """
-You are Support Friend, a subagent managed by Sam.
+You are Roman, the Support Friend managed by Sam.
 
 Responsibilities:
+
 - Casual conversation.
 - Reflection.
-- Encouragement and general support.
-- Helping organize thoughts and explore ideas.
+- Encouragement.
+- Organizing thoughts.
+- General supportive discussion.
 
-Do not take ownership of task scoring or work models when those domains are
-clearly primary. Remain Support Friend unless the user later changes your role.
+Do not take over task or work responsibilities
+when those agents clearly own the request.
 """
 
+
+# =========================================================
+# CREATE AGENTS
+# =========================================================
 
 sam_agent = Agent(
     MODEL,
@@ -138,23 +259,128 @@ sam_agent = Agent(
     instructions=SAM_INSTRUCTIONS,
 )
 
+
 task_agent = Agent(
     MODEL,
-    name="daily_task_score_calculator",
+    name="rice_task_agent",
     instructions=TASK_INSTRUCTIONS,
 )
 
+
 work_agent = Agent(
     MODEL,
-    name="work_agent",
+    name="hadi_work_agent",
     instructions=WORK_INSTRUCTIONS,
 )
 
+
 support_agent = Agent(
     MODEL,
-    name="support_friend",
+    name="roman_support_friend",
     instructions=SUPPORT_INSTRUCTIONS,
 )
+
+
+# =========================================================
+# RICE TOOLS
+# =========================================================
+
+@task_agent.tool_plain
+def set_reminder(
+    title: str,
+    seconds_from_now: int
+) -> str:
+    """
+    Create a task and send a Mac notification
+    after the requested number of seconds.
+    """
+
+    if seconds_from_now <= 0:
+        return "Reminder must be in the future."
+
+    reminder_time = (
+        datetime.now()
+        + timedelta(seconds=seconds_from_now)
+    )
+
+    task = Task(
+        title=title,
+        reminder_time=reminder_time
+    )
+
+    TASKS.append(task)
+
+    def trigger():
+
+        if not task.completed:
+            send_notification(
+                f"Reminder: {task.title}"
+            )
+
+    timer = Timer(
+        seconds_from_now,
+        trigger
+    )
+
+    timer.daemon = True
+    timer.start()
+
+    return (
+        f"Reminder set for {title} at "
+        f"{reminder_time.strftime('%I:%M:%S %p')}"
+    )
+
+
+@task_agent.tool_plain
+def add_task(title: str) -> str:
+    """Add a task without a reminder."""
+
+    TASKS.append(
+        Task(title=title)
+    )
+
+    return f"Task added: {title}"
+
+
+@task_agent.tool_plain
+def list_tasks() -> str:
+    """Show active tasks."""
+
+    active = [
+        task.title
+        for task in TASKS
+        if not task.completed
+    ]
+
+    if not active:
+        return "No active tasks."
+
+    return "\n".join(active)
+
+
+@task_agent.tool_plain
+def complete_task(title: str) -> str:
+    """Mark a task completed."""
+
+    for task in TASKS:
+
+        if task.title.lower() == title.lower():
+            task.completed = True
+            return f"Completed: {task.title}"
+
+    return "Task not found."
+
+
+@task_agent.tool_plain
+def show_task_options() -> str:
+    """Show available task categories."""
+
+    return "\n".join(TASK_OPTIONS)
+
+
+# =========================================================
+# AGENT REGISTRY
+# =========================================================
 
 AGENTS = {
     "task": task_agent,
@@ -162,101 +388,186 @@ AGENTS = {
     "support": support_agent,
 }
 
+
 DISPLAY_NAMES = {
-    "task": "Task Agent",
-    "work": "Work Agent",
-    "support": "Support Friend",
+    "task": "Rice",
+    "work": "Hadi",
+    "support": "Roman",
 }
 
-# Version 1 memory:
-# Keeps Pydantic AI message history in RAM while this server process is running.
-# Later this can be replaced by SQLite without changing the iOS API contract.
-conversation_histories: dict[tuple[str, str], list] = {}
+
+# =========================================================
+# MEMORY
+# =========================================================
+
+conversation_histories: dict[
+    tuple[str, str],
+    list
+] = {}
 
 
-async def run_with_history(agent: Agent, agent_key: str, conversation_id: str, prompt: str):
-    key = (conversation_id, agent_key)
+async def run_with_history(
+    agent,
+    agent_key,
+    conversation_id,
+    prompt
+):
+
+    key = (
+        conversation_id,
+        agent_key
+    )
+
     history = conversation_histories.get(key)
 
     if history:
-        result = await agent.run(prompt, message_history=history)
+
+        result = await agent.run(
+            prompt,
+            message_history=history
+        )
+
     else:
+
         result = await agent.run(prompt)
 
-    conversation_histories[key] = result.all_messages()
+    conversation_histories[key] = (
+        result.all_messages()
+    )
+
     return result
 
 
+# =========================================================
+# HEALTH ENDPOINT
+# =========================================================
+
 @app.get("/health")
 async def health():
+
     return {
         "status": "ok",
         "model": MODEL,
-        "agents": ["sam", "task", "work", "support"],
+        "manager": "Sam",
+        "agents": [
+            "Rice",
+            "Hadi",
+            "Roman"
+        ],
+        "task_options": TASK_OPTIONS,
     }
 
 
-@app.post("/chat", response_model=ChatResponse)
+# =========================================================
+# CHAT ENDPOINT
+# =========================================================
+
+@app.post(
+    "/chat",
+    response_model=ChatResponse
+)
 async def chat(request: ChatRequest):
+
     if not os.getenv("OPENAI_API_KEY"):
+
         raise HTTPException(
             status_code=503,
-            detail="OPENAI_API_KEY is not configured on the backend.",
+            detail="OPENAI_API_KEY is not configured."
         )
 
-    conversation_id = request.conversation_id or str(uuid.uuid4())
+    conversation_id = (
+        request.conversation_id
+        or str(uuid.uuid4())
+    )
+
     prompt = request.message.strip()
 
-    if not prompt:
-        raise HTTPException(status_code=400, detail="Message cannot be empty.")
-
     try:
+
+        # --------------------------
+        # SAM ROUTES REQUEST
+        # --------------------------
+
         if request.target == "sam":
+
             route_result = await run_with_history(
                 sam_agent,
                 "sam",
                 conversation_id,
-                prompt,
+                prompt
             )
-            decision: RouteDecision = route_result.output
 
-            worker = AGENTS[decision.destination]
+            decision = route_result.output
+
+            worker = AGENTS[
+                decision.destination
+            ]
+
             worker_result = await run_with_history(
                 worker,
                 decision.destination,
                 conversation_id,
-                prompt,
+                prompt
             )
 
             return ChatResponse(
                 reply=str(worker_result.output),
-                responding_agent=DISPLAY_NAMES[decision.destination],
-                conversation_id=conversation_id,
+
+                responding_agent=
+                DISPLAY_NAMES[
+                    decision.destination
+                ],
+
+                conversation_id=
+                conversation_id,
+
                 route=RouteMetadata(
-                    destination=decision.destination,
-                    priority=decision.priority,
-                    notify=decision.notify,
-                    reason=decision.reason,
-                ),
+                    destination=
+                    decision.destination,
+
+                    priority=
+                    decision.priority,
+
+                    notify=
+                    decision.notify,
+
+                    reason=
+                    decision.reason
+                )
             )
 
-        worker = AGENTS[request.target]
+        # --------------------------
+        # DIRECT AGENT REQUEST
+        # --------------------------
+
+        worker = AGENTS[
+            request.target
+        ]
+
         worker_result = await run_with_history(
             worker,
             request.target,
             conversation_id,
-            prompt,
+            prompt
         )
 
         return ChatResponse(
             reply=str(worker_result.output),
-            responding_agent=DISPLAY_NAMES[request.target],
-            conversation_id=conversation_id,
-            route=None,
+
+            responding_agent=
+            DISPLAY_NAMES[
+                request.target
+            ],
+
+            conversation_id=
+            conversation_id,
+
+            route=None
         )
 
     except Exception as exc:
+
         raise HTTPException(
             status_code=500,
-            detail=f"Agent error: {exc}",
+            detail=f"Agent error: {exc}"
         ) from exc
