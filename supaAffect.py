@@ -3,6 +3,7 @@ from configparser import ConfigParser
 from pathlib import Path
 
 import streamlit as st
+from postgrest.exceptions import APIError
 from supabase import create_client
 
 
@@ -13,16 +14,31 @@ def get_supabase_client():
     url = os.getenv("SUPABASE_URL", local.get("url", "")).strip()
     key = os.getenv("SUPABASE_PUBLISHABLE_KEY", local.get("publishable_key", "")).strip()
     if not url or not key:
-        raise ValueError("Fill in supabase.local.ini or set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in your environment.")
+        try:
+            url = url or st.secrets.get("SUPABASE_URL", "").strip()
+            key = key or st.secrets.get("SUPABASE_PUBLISHABLE_KEY", "").strip()
+        except FileNotFoundError:
+            pass
+    if not url or not key:
+        raise ValueError("Missing Supabase settings")
     return create_client(url, key)
 
 
 def save_entry(table, data):
     try:
         client = get_supabase_client()
-        client.table(table).insert(data, returning="minimal").execute()
+    except ValueError:
+        st.error("Check SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in Streamlit Secrets.")
+        return
     except Exception:
-        st.error(f"Could not save. Check your Supabase settings and the {table} table.")
+        st.error("Could not initialize Supabase. Check the project URL and API key.")
+        return
+    try:
+        client.table(table).insert(data, returning="minimal").execute()
+    except APIError as error:
+        st.error(f"Supabase rejected the insert into {table} (code {error.code}).")
+    except Exception:
+        st.error("Could not confirm the save. Check the Supabase connection.")
     else:
         st.success("Saved.")
 
